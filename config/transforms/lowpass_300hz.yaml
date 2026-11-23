@@ -1,0 +1,23 @@
+# @package _global_
+defaults:
+  - log_spectrogram
+  - _self_
+
+lowpass:
+  _target_: emg2qwerty.transforms.LowPassFilter
+  cutoff_hz: 300.0
+  sample_rate: 2000.0
+  order: 4
+transforms:
+  train:
+    - ${to_tensor}
+    - ${lowpass}
+    - ${band_rotation}
+    - ${temporal_jitter}
+    - ${logspec}
+    - ${specaug}
+  val:
+    - ${to_tensor}
+    - ${lowpass}
+    - ${logspec}
+  test: ${transforms.val}
