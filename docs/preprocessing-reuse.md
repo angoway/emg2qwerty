@@ -13,39 +13,34 @@ Use your own architecture, training settings, and dataset directory.
 ## Run from the repository root
 
 Activate your project's Python environment and point `EMG_DATA` to the folder
-that directly contains the HDF5 files. If you already have a working training
-command, keep your model and training arguments, then add one `transforms=...`
-option from the table and choose a fresh run directory. For example, this
-command uses the group's Transformer with gain augmentation:
+that directly contains the HDF5 files. Keep your model and training arguments,
+then add one `transforms=...` option and choose a fresh run directory. These
+recipes can be used with the LSTM and GRU configs as well as the baseline:
 
 ```bash
 EMG_DATA="$HOME/downloaded_data"
 
 python -m emg2qwerty.train --config-name base \
-  model=transformer_ctc transforms=gain_augmentation \
+  model=lstm_ctc transforms=gain_augmentation \
   "dataset.root=$EMG_DATA" \
-  "hydra.run.dir=$PWD/logs/preprocessing/transformer/gain_augmentation"
+  "hydra.run.dir=$PWD/logs/preprocessing/lstm/gain_augmentation"
 ```
 
-To compare all three pipelines, run the following loop in place of the single
-command above. Substitute your own model config name and keep the same training
-overrides for each run.
+To run the GRU with the low-pass pipeline, use:
 
 ```bash
-EMG_DATA="$HOME/downloaded_data"
-
-for pipeline in log_spectrogram gain_augmentation lowpass_300hz; do
-  python -m emg2qwerty.train --config-name base \
-    model=transformer_ctc "transforms=$pipeline" \
-    "dataset.root=$EMG_DATA" \
-    "hydra.run.dir=$PWD/logs/preprocessing/transformer/$pipeline" || break
-done
+python -m emg2qwerty.train --config-name base \
+  model=gru_ctc transforms=lowpass_300hz \
+  "dataset.root=$EMG_DATA" \
+  "hydra.run.dir=$PWD/logs/preprocessing/gru/lowpass_300hz"
 ```
 
-Use this recipe with `model=transformer_ctc` once the Transformer config and
-implementation are in your checkout. Compare within the same architecture with
-matched data splits, seeds, and training settings. Evaluate saved weights with
-the same pipeline used to train them.
+For a meaningful preprocessing comparison, run the original, gain, and
+low-pass pipelines separately for the same architecture. Keep the model,
+official data splits, seed, and training settings fixed, and select settings
+using validation CER. Evaluate each saved checkpoint with the same pipeline
+used to train it. Gain augmentation is training-only; low-pass filtering is
+applied consistently to training, validation, and test data.
 
 ## What each method changes
 
