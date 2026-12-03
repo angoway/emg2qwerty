@@ -97,9 +97,28 @@ def main(config: DictConfig):
     )
 
     if config.train:
-        # Check if a past checkpoint exists to resume training from
-        checkpoint_dir = Path.cwd().joinpath("checkpoints")
-        resume_from_checkpoint = utils.get_last_checkpoint(checkpoint_dir)
+        # Prefer an explicitly requested full-state resume. Relative paths are
+        # interpreted from the directory where the command was launched.
+        resume_from_checkpoint = config.resume_from_checkpoint
+        if resume_from_checkpoint is not None:
+            if config.checkpoint is not None:
+                raise ValueError(
+                    "Use resume_from_checkpoint for resuming training; "
+                    "checkpoint only loads model weights. Set only one."
+                )
+            resume_from_checkpoint = Path(resume_from_checkpoint).expanduser()
+            if not resume_from_checkpoint.is_absolute():
+                resume_from_checkpoint = Path(working_dir) / resume_from_checkpoint
+            if not resume_from_checkpoint.is_file():
+                raise FileNotFoundError(
+                    f"Resume checkpoint not found: {resume_from_checkpoint}"
+                )
+        else:
+            # Preserve automatic resume when rerunning in the same Hydra run
+            # directory.
+            checkpoint_dir = Path.cwd().joinpath("checkpoints")
+            resume_from_checkpoint = utils.get_last_checkpoint(checkpoint_dir)
+
         if resume_from_checkpoint is not None:
             log.info(f"Resuming training from checkpoint {resume_from_checkpoint}")
 
