@@ -1,0 +1,17 @@
+# @package _global_
+defaults:
+  - log_spectrogram
+  - _self_
+
+channel_gain:
+  _target_: emg2qwerty.transforms.RandomChannelGain
+  shared_db: 1.5
+  channel_db: 1.5
+transforms:
+  train:
+    - ${to_tensor}
+    - ${band_rotation}
+    - ${temporal_jitter}
+    - ${channel_gain}
+    - ${logspec}
+    - ${specaug}

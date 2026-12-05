@@ -6,12 +6,13 @@
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from math import isfinite
 from typing import Any, TypeVar
 
 import numpy as np
 import torch
 import torchaudio
-
+from scipy.signal import butter, sosfiltfilt
 
 TTransformIn = TypeVar("TTransformIn")
 TTransformOut = TypeVar("TTransformOut")
@@ -152,6 +153,91 @@ class TemporalAlignmentJitter:
             right = right[-offset:]
 
         return torch.stack([left, right], dim=self.stack_dim)
+
+
+@dataclass
+class RandomChannelGain:
+    """Scale an unbatched (time, bands, channels) waveform during training.
+
+    Each window receives one shared gain and independent channel gains,
+    sampled uniformly in decibels. Gains stay constant along the time axis,
+    preserving the number and timing of samples and their keystroke labels.
+    """
+
+    shared_db: float = 1.5
+    channel_db: float = 1.5
+
+    def __post_init__(self) -> None:
+        if not all(
+            isfinite(value) and value >= 0
+            for value in (self.shared_db, self.channel_db)
+        ):
+            raise ValueError("Gain ranges must be finite and nonnegative")
+
+    def __call__(self, tensor: torch.Tensor) -> torch.Tensor:
+        if (
+            tensor.ndim != 3
+            or not tensor.is_floating_point()
+            or any(size == 0 for size in tensor.shape)
+        ):
+            raise ValueError("Expected a floating-point (time, bands, channels) tensor")
+        shared_gain = tensor.new_empty(()).uniform_(-self.shared_db, self.shared_db)
+        channel_gain = tensor.new_empty(tensor.shape[1:]).uniform_(
+            -self.channel_db, self.channel_db
+        )
+        amplitude = torch.pow(10.0, (shared_gain + channel_gain) / 20.0)
+        return tensor * amplitude
+
+
+@dataclass
+class LowPassFilter:
+    """Filter each channel of a CPU (time, bands, channels) waveform.
+
+    Apply a Butterworth filter forward and backward along time to avoid
+    shifting keystroke alignment. This offline transform uses future samples.
+    The cutoff is the single-pass -3 dB point (-6 dB after both passes).
+    """
+
+    cutoff_hz: float = 300.0
+    sample_rate: float = 2000.0
+    order: int = 4
+
+    def __post_init__(self) -> None:
+        if (
+            not isfinite(self.sample_rate)
+            or not isfinite(self.cutoff_hz)
+            or not 0 < self.cutoff_hz < self.sample_rate / 2
+        ):
+            raise ValueError("Cutoff must lie between zero and half the sampling rate")
+        if type(self.order) is not int or self.order < 1:
+            raise ValueError("Filter order must be a positive integer")
+        self.sos = butter(self.order, self.cutoff_hz, fs=self.sample_rate, output="sos")
+        # Lock SciPy's default padding explicitly for reproducible handoffs.
+        self.padlen = 3 * (
+            2 * len(self.sos)
+            + 1
+            - min((self.sos[:, 2] == 0).sum(), (self.sos[:, 5] == 0).sum())
+        )
+
+    def __call__(self, tensor: torch.Tensor) -> torch.Tensor:
+        if (
+            tensor.ndim != 3
+            or tensor.dtype not in (torch.float32, torch.float64)
+            or tensor.device.type != "cpu"
+            or any(size == 0 for size in tensor.shape)
+        ):
+            raise ValueError(
+                "Expected a nonempty float32/float64 CPU (time, bands, channels) tensor"
+            )
+        if tensor.requires_grad:
+            raise ValueError("Apply offline filtering in the dataset before autograd")
+        if tensor.shape[0] <= self.padlen:
+            raise ValueError(f"Filtering requires more than {self.padlen} time samples")
+        # Copy because reverse filtering can return an array with negative strides.
+        filtered = sosfiltfilt(
+            self.sos, tensor.numpy(), axis=0, padtype="odd", padlen=self.padlen
+        ).copy()
+        return torch.from_numpy(filtered).to(dtype=tensor.dtype)
 
 
 @dataclass

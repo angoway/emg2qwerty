@@ -12,7 +12,8 @@ seed: 1501
 batch_size: 32
 num_workers: 4  # Number of workers for dataloading
 train: True  # Whether to train or only run validation and test
-checkpoint: null  # Optional path to checkpoint file
+checkpoint: null  # Load weights for evaluation; resume full state when training
+resume_from_checkpoint: null  # Explicit full-state resume path (alternative to checkpoint)
 monitor_metric: val/CER
 monitor_mode: min
 
