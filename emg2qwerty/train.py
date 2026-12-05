@@ -62,7 +62,7 @@ def main(config: DictConfig):
         decoder=config.decoder,
         _recursive_=False,
     )
-    if config.checkpoint is not None:
+    if config.checkpoint is not None and not config.train:
         log.info(f"Loading module from checkpoint {config.checkpoint}")
         module = module.load_from_checkpoint(
             config.checkpoint,
@@ -97,19 +97,49 @@ def main(config: DictConfig):
     )
 
     if config.train:
-        # Check if a past checkpoint exists to resume training from
-        checkpoint_dir = Path.cwd().joinpath("checkpoints")
-        resume_from_checkpoint = utils.get_last_checkpoint(checkpoint_dir)
+        # Explicit paths take precedence over automatic resume from the current
+        # Hydra run directory. Relative paths use the launch directory.
+        if (
+            config.checkpoint is not None
+            and config.resume_from_checkpoint is not None
+        ):
+            raise ValueError(
+                "Set only one of checkpoint and resume_from_checkpoint when training."
+            )
+        resume_from_checkpoint = (
+            config.resume_from_checkpoint
+            if config.resume_from_checkpoint is not None
+            else config.checkpoint
+        )
+        if resume_from_checkpoint is not None:
+            resume_from_checkpoint = Path(resume_from_checkpoint).expanduser()
+            if not resume_from_checkpoint.is_absolute():
+                resume_from_checkpoint = Path(working_dir) / resume_from_checkpoint
+            if not resume_from_checkpoint.is_file():
+                raise FileNotFoundError(
+                    f"Resume checkpoint not found: {resume_from_checkpoint}"
+                )
+        else:
+            # Preserve automatic resume when rerunning in the same Hydra run
+            # directory.
+            checkpoint_dir = Path.cwd().joinpath("checkpoints")
+            resume_from_checkpoint = utils.get_last_checkpoint(checkpoint_dir)
+
         if resume_from_checkpoint is not None:
             log.info(f"Resuming training from checkpoint {resume_from_checkpoint}")
 
         # Train
         trainer.fit(module, datamodule, ckpt_path=resume_from_checkpoint)
 
-        # Load best checkpoint
-        module = module.load_from_checkpoint(
-            trainer.checkpoint_callback.best_model_path
-        )
+        # Load the best checkpoint when one was saved. If interrupted before a
+        # validation checkpoint is written, retain the current/resumed module.
+        best_checkpoint = trainer.checkpoint_callback.best_model_path
+        if best_checkpoint:
+            module = module.load_from_checkpoint(best_checkpoint)
+        elif resume_from_checkpoint is not None:
+            best_checkpoint = str(resume_from_checkpoint)
+    else:
+        best_checkpoint = config.checkpoint
 
     # Validate and test on the best checkpoint (if training), or on the
     # loaded `config.checkpoint` (otherwise)
@@ -119,7 +149,7 @@ def main(config: DictConfig):
     results = {
         "val_metrics": val_metrics,
         "test_metrics": test_metrics,
-        "best_checkpoint": trainer.checkpoint_callback.best_model_path,
+        "best_checkpoint": best_checkpoint,
     }
     pprint.pprint(results, sort_dicts=False)
 
